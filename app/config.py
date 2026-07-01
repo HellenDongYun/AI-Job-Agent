@@ -2,8 +2,10 @@
 
 LOCATION = "New Zealand"
 
-KEYWORDS = [
+# Only search jobs posted within the last 1 day
+SEARCH_DAYS = 1
 
+KEYWORDS = [
     # Graduate Roles
     "Graduate Software Engineer",
     "Graduate Software Developer",
