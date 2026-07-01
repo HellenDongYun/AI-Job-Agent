@@ -1,60 +1,90 @@
 import json
 from pathlib import Path
+from urllib.parse import quote
+
 from playwright.sync_api import sync_playwright
 from app.config import KEYWORDS, LOCATION
 
 
 def build_search_url(keyword):
-    keyword = keyword.replace(" ", "%20")
-
     return (
-        f"https://www.seek.co.nz/jobs?"
-        f"keywords={keyword}"
-        f"&where={LOCATION.replace(' ', '%20')}"
+        "https://www.seek.co.nz/jobs?"
+        f"keywords={quote(keyword)}"
+        f"&where={quote(LOCATION)}"
+        "&daterange=1"
     )
 
 
 def scrape_seek_jobs():
-
     jobs = []
     seen_links = set()
 
     with sync_playwright() as p:
-
         browser = p.chromium.launch(headless=False)
-
         page = browser.new_page()
 
         for keyword in KEYWORDS:
-
             print(f"Searching Seek: {keyword}")
 
-            page.goto(build_search_url(keyword))
-
+            page.goto(build_search_url(keyword), wait_until="domcontentloaded")
             page.wait_for_timeout(5000)
 
-            print("Page loaded")
+            job_cards = page.locator('article[data-automation="normalJob"]').all()
+
+            for card in job_cards[:10]:
+                try:
+                    title_element = card.locator('[data-automation="jobTitle"]').first
+                    title = title_element.inner_text(timeout=3000).strip()
+
+                    relative_link = title_element.get_attribute("href")
+                    if not relative_link:
+                        continue
+
+                    if relative_link.startswith("/"):
+                        link = "https://www.seek.co.nz" + relative_link
+                    else:
+                        link = relative_link
+
+                    if link in seen_links:
+                        continue
+
+                    seen_links.add(link)
+
+                    company = ""
+                    if card.locator('[data-automation="jobCompany"]').count() > 0:
+                        company = card.locator('[data-automation="jobCompany"]').first.inner_text(timeout=3000).strip()
+
+                    job_location = ""
+                    if card.locator('[data-automation="jobLocation"]').count() > 0:
+                        job_location = card.locator('[data-automation="jobLocation"]').first.inner_text(timeout=3000).strip()
+
+                    jobs.append({
+                        "title": title,
+                        "company": company,
+                        "location": job_location,
+                        "link": link,
+                        "source": "Seek",
+                        "search_keyword": keyword
+                    })
+
+                except Exception as error:
+                    print(f"Skipped one Seek job card because of error: {error}")
 
         browser.close()
 
     return jobs
 
 
-def save_jobs(jobs):
+def save_jobs_to_json(jobs):
+    output_path = Path("data/seek_jobs.json")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    output = Path("data/seek_jobs.json")
+    with open(output_path, "w", encoding="utf-8") as file:
+        json.dump(jobs, file, ensure_ascii=False, indent=2)
 
-    output.parent.mkdir(exist_ok=True)
-
-    with open(output, "w", encoding="utf-8") as f:
-
-        json.dump(jobs, f, ensure_ascii=False, indent=2)
-
-    print("Saved")
+    print(f"Saved {len(jobs)} Seek jobs to {output_path}")
 
 
 if __name__ == "__main__":
-
     jobs = scrape_seek_jobs()
-
-    save_jobs(jobs)
+    save_jobs_to_json(jobs)
