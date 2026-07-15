@@ -9,9 +9,9 @@ from app.config import (
     LOCATION,
     MAX_KEYWORDS,
     MAX_JOBS_PER_KEYWORD,
-    JUNIOR_INCLUDE_TERMS,
-    SENIOR_EXCLUDE_TERMS,
 )
+
+from app.filters.job_filter import is_suitable_junior_job
 
 
 def build_search_url(keyword: str) -> str:
@@ -28,26 +28,13 @@ def build_search_url(keyword: str) -> str:
     )
 
 
-def contains_any_term(text: str, terms: list[str]) -> bool:
+def get_job_description(
+    search_page: Page,
+    link: str,
+) -> str:
     """
-    Return True when the supplied text contains at least one term.
-
-    Comparison is case-insensitive.
-    """
-    normalized_text = text.lower()
-
-    return any(
-        term.lower() in normalized_text
-        for term in terms
-    )
-
-
-def get_job_description(search_page: Page, link: str) -> str:
-    """
-    Open one LinkedIn job detail page in a new browser tab and extract its JD.
-
-    LinkedIn may change its HTML structure, so several possible selectors
-    are checked in order.
+    Open one LinkedIn job detail page in a new browser tab
+    and extract its full job description.
     """
     detail_page = None
 
@@ -97,28 +84,31 @@ def get_job_description(search_page: Page, link: str) -> str:
 
         print("LinkedIn JD selector did not match.")
 
-        # Debug files help us inspect the page when the selector changes.
         debug_folder = Path("data/debug")
-        debug_folder.mkdir(parents=True, exist_ok=True)
+        debug_folder.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
 
         detail_page.screenshot(
             path="data/debug/linkedin_detail.png",
             full_page=True,
         )
 
-        html = detail_page.content()
-
         with open(
             "data/debug/linkedin_detail.html",
             "w",
             encoding="utf-8",
         ) as file:
-            file.write(html)
+            file.write(detail_page.content())
 
         return ""
 
     except Exception as error:
-        print(f"Failed to get LinkedIn job description: {error}")
+        print(
+            "Failed to get LinkedIn job description: "
+            f"{error}"
+        )
         return ""
 
     finally:
@@ -126,43 +116,21 @@ def get_job_description(search_page: Page, link: str) -> str:
             detail_page.close()
 
 
-def is_suitable_junior_job(
-    title: str,
-    description: str,
-) -> bool:
-    """
-    Decide whether a job is suitable for a junior or graduate applicant.
-
-    Rules:
-    1. Reject explicitly senior titles.
-    2. Accept titles containing junior/graduate indicators.
-    3. Otherwise check the full JD for junior/graduate indicators.
-    """
-    if contains_any_term(title, SENIOR_EXCLUDE_TERMS):
-        return False
-
-    if contains_any_term(title, JUNIOR_INCLUDE_TERMS):
-        return True
-
-    if contains_any_term(description, JUNIOR_INCLUDE_TERMS):
-        return True
-
-    return False
-
-
 def scrape_linkedin_jobs() -> list[dict]:
     """
-    Search LinkedIn jobs, collect job details and keep suitable junior roles.
+    Search LinkedIn jobs, collect full job descriptions,
+    filter out senior roles and keep suitable junior roles.
     """
     jobs = []
     seen_links = set()
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=False
+            headless=False,
         )
 
-        page = browser.new_page()
+        context = browser.new_context()
+        page = context.new_page()
 
         for keyword in KEYWORDS[:MAX_KEYWORDS]:
             print(f"\nSearching LinkedIn: {keyword}")
@@ -176,7 +144,6 @@ def scrape_linkedin_jobs() -> list[dict]:
             page.wait_for_timeout(5000)
 
             job_cards = page.locator(".base-card")
-
             total_cards = job_cards.count()
 
             print(
@@ -211,7 +178,8 @@ def scrape_linkedin_jobs() -> list[dict]:
 
                     if not link:
                         print(
-                            f"Skipped because link is missing: {title}"
+                            f"Skipped because link is missing: "
+                            f"{title}"
                         )
                         continue
 
@@ -256,6 +224,15 @@ def scrape_linkedin_jobs() -> list[dict]:
                         clean_link,
                     )
 
+                    # Filter using both the title and the full JD.
+                    #
+                    # Examples:
+                    # - "Senior Software Engineer" will be rejected
+                    #   because the title contains a senior term.
+                    #
+                    # - "Software Engineer" may still be accepted
+                    #   if the JD contains terms such as:
+                    #   "recent graduate", "early career" or "0-2 years".
                     if not is_suitable_junior_job(
                         title,
                         job_description,
@@ -277,7 +254,8 @@ def scrape_linkedin_jobs() -> list[dict]:
                     })
 
                     print(
-                        f"Added suitable LinkedIn job: {title}"
+                        "Added suitable LinkedIn job: "
+                        f"{title}"
                     )
 
                 except Exception as error:
@@ -286,16 +264,22 @@ def scrape_linkedin_jobs() -> list[dict]:
                         f"because of error: {error}"
                     )
 
+        context.close()
         browser.close()
 
     return jobs
 
 
-def save_jobs_to_json(jobs: list[dict]) -> None:
+def save_jobs_to_json(
+    jobs: list[dict],
+) -> None:
     """
     Save LinkedIn jobs to a JSON file.
     """
-    output_path = Path("data/linkedin_jobs.json")
+    output_path = Path(
+        "data/linkedin_jobs.json"
+    )
+
     output_path.parent.mkdir(
         parents=True,
         exist_ok=True,

@@ -10,9 +10,9 @@ from app.config import (
     SEARCH_DAYS,
     MAX_KEYWORDS,
     MAX_JOBS_PER_KEYWORD,
-    JUNIOR_INCLUDE_TERMS,
-    SENIOR_EXCLUDE_TERMS,
 )
+
+from app.filters.job_filter import is_suitable_junior_job
 
 
 def build_search_url(keyword: str) -> str:
@@ -28,43 +28,6 @@ def build_search_url(keyword: str) -> str:
         f"&daterange={SEARCH_DAYS}"
     )
 
-
-def contains_any_term(text: str, terms: list[str]) -> bool:
-    """
-    Check whether text contains at least one term.
-
-    The comparison is case-insensitive.
-    """
-    normalized_text = text.lower()
-
-    return any(
-        term.lower() in normalized_text
-        for term in terms
-    )
-
-
-def is_suitable_junior_job(
-    title: str,
-    description: str = "",
-) -> bool:
-    """
-    Decide whether a job is suitable for a junior or graduate applicant.
-
-    Rules:
-    1. Reject titles containing senior-level terms.
-    2. Accept titles containing junior-level terms.
-    3. Otherwise, inspect the job description for junior-level indicators.
-    """
-    if contains_any_term(title, SENIOR_EXCLUDE_TERMS):
-        return False
-
-    if contains_any_term(title, JUNIOR_INCLUDE_TERMS):
-        return True
-
-    if contains_any_term(description, JUNIOR_INCLUDE_TERMS):
-        return True
-
-    return False
 
 
 def get_job_description(page: Page, link: str) -> str:
